@@ -1,0 +1,111 @@
+"""OneNote 2013 dual interface, as registered by desktop Office 16.
+
+Use its typed vtable because Click-to-Run can return TYPE_E_LIBNOTREGISTERED
+from IDispatch.Invoke even when the native interface is available.
+"""
+import ctypes as ct
+from contextlib import ExitStack
+from datetime import datetime, timezone
+from uuid import UUID
+import winreg
+
+import pythoncom
+
+TYPELIB = "{0EA692EE-BB50-4E3C-AEF0-356D91732725}"
+INTERFACE = "{452AC71A-B655-4967-A208-A4CC39DD7949}"
+SCHEMA = 2  # xs2013
+BSTR = ct.c_void_p
+OUT = ct.POINTER(BSTR)
+I4 = ct.c_int32
+DATE = ct.c_double
+BOOL = ct.c_short
+ole = ct.WinDLL("ole32")
+auto = ct.WinDLL("oleaut32")
+ole.CoCreateInstance.argtypes = [ct.c_char_p, ct.c_void_p, I4, ct.c_char_p, OUT]
+ole.CoCreateInstance.restype = I4
+auto.SysAllocString.argtypes = [ct.c_wchar_p]
+auto.SysAllocString.restype = BSTR
+auto.SysFreeString.argtypes = [BSTR]
+auto.SysFreeString.restype = None
+auto.SysStringLen.argtypes = [BSTR]
+auto.SysStringLen.restype = ct.c_uint
+
+
+class OneNoteError(RuntimeError):
+    """Contains only the method and native HRESULT, never page content."""
+
+    def __init__(self, method: str, code: int):
+        self.hresult = code & 0xFFFFFFFF
+        super().__init__(f"{method}: HRESULT 0x{self.hresult:08X}")
+
+
+class OneNote:
+    """Owned and released by a single initialized STA."""
+
+    def __init__(self) -> None:
+        typelib = pythoncom.LoadRegTypeLib(TYPELIB, 1, 1, 0)
+        info = typelib.GetTypeInfoOfGuid(INTERFACE)
+        self.slots = {}
+        for i in range(info.GetTypeAttr().cFuncs):
+            desc = info.GetFuncDesc(i)
+            self.slots[info.GetNames(desc.memid)[0]] = desc.oVft // ct.sizeof(BSTR)
+        clsid = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, r"OneNote.Application\CLSID")
+        self.ptr = BSTR()
+        hr = ole.CoCreateInstance(UUID(clsid).bytes_le, None, pythoncom.CLSCTX_LOCAL_SERVER,
+                                  UUID(INTERFACE).bytes_le, ct.byref(self.ptr))
+        if hr < 0:
+            raise OneNoteError("CoCreateInstance", hr)
+        self.vtable = ct.cast(self.ptr, ct.POINTER(ct.POINTER(BSTR))).contents
+
+    def close(self) -> None:
+        if self.ptr:
+            ct.WINFUNCTYPE(ct.c_ulong, BSTR)(self.vtable[2])(self.ptr)
+            self.ptr = BSTR()
+
+    def _call(self, method: str, types: tuple, *values):
+        func = ct.WINFUNCTYPE(I4, BSTR, *types)(self.vtable[self.slots[method]])
+        args = []
+        result = BSTR()
+        with ExitStack() as cleanup:
+            for argtype, value in zip(types, values, strict=True):
+                if argtype is BSTR:
+                    value = auto.SysAllocString(value)
+                    if not value:
+                        raise MemoryError("SysAllocString")
+                    cleanup.callback(auto.SysFreeString, value)
+                elif argtype is OUT:
+                    value = ct.byref(result)
+                args.append(value)
+            try:
+                hr = func(self.ptr, *args)
+                if hr < 0:
+                    raise OneNoteError(method, hr)
+                if OUT in types:
+                    return ct.wstring_at(result, auto.SysStringLen(result)) if result else ""
+            finally:
+                if result:
+                    auto.SysFreeString(result)
+
+    def hierarchy(self, start: str = "", scope: int = 4) -> str:
+        return self._call("GetHierarchy", (BSTR, I4, OUT, I4), start, scope, None, SCHEMA)
+
+    def page(self, page_id: str, binary: bool = False) -> str:
+        return self._call("GetPageContent", (BSTR, OUT, I4, I4), page_id, None, int(binary), SCHEMA)
+
+    def link(self, page_id: str, web: bool = False) -> str:
+        method = "GetWebHyperlinkToObject" if web else "GetHyperlinkToObject"
+        return self._call(method, (BSTR, BSTR, OUT), page_id, "", None)
+
+    def find(self, start: str, query: str) -> str:
+        return self._call("FindPages", (BSTR, BSTR, OUT, BOOL, BOOL, I4),
+                          start, query, None, 0, 0, SCHEMA)
+
+    def create(self, section_id: str) -> str:
+        return self._call("CreateNewPage", (BSTR, OUT, I4), section_id, None, 1)
+
+    def update(self, delta: str, last_modified: str) -> None:
+        stamp = datetime.fromisoformat(last_modified)
+        if stamp.tzinfo is None:
+            raise ValueError("Expected a UTC modification timestamp")
+        days = (stamp - datetime(1899, 12, 30, tzinfo=timezone.utc)).total_seconds() / 86400
+        self._call("UpdatePageContent", (BSTR, DATE, I4, BOOL), delta, days, SCHEMA, 0)
