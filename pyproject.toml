@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "onenote-bridge"
+version = "0.1.0"
+description = "Local-first MCP bridge for Microsoft OneNote Desktop via COM automation."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.3,<3",
+    "pywin32>=312; sys_platform == 'win32'",
+]
+
+[dependency-groups]
+dev = ["pip-audit", "pytest", "ruff"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: uses the locally installed OneNote desktop application"]
