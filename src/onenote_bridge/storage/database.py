@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS write_audit(
 CREATE TABLE IF NOT EXISTS write_previews(
  preview_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL, revision TEXT NOT NULL,
  expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS dirty_pages(page_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL);
 """
 
 

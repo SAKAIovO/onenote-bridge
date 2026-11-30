@@ -36,13 +36,15 @@ def _scan(store: Database, dispatcher, rebuild: bool) -> dict:
         tree = hierarchy(dispatcher.call(lambda app: app.hierarchy()))
         previous = {r["page_id"]: r for r in db.execute(
             "SELECT page_id,section_id,notebook_id,title,last_modified FROM pages")}
+        dirty = dict(db.execute("SELECT page_id,operation_id FROM dirty_pages"))
         db.execute("CREATE TEMP TABLE staged AS SELECT * FROM pages WHERE 0")
         db.execute("CREATE TEMP TABLE seen(page_id TEXT PRIMARY KEY)")
         updated = 0
         for meta in tree.pages:
             pid = meta["page_id"]
             db.execute("INSERT INTO seen VALUES(?)", (pid,))
-            if not rebuild and meta["last_modified"] and pid in previous and dict(previous[pid]) == meta:
+            if (not rebuild and pid not in dirty and meta["last_modified"]
+                    and pid in previous and dict(previous[pid]) == meta):
                 continue
             xml, link = dispatcher.call(lambda app, pid=pid: (app.page(pid), app.link(pid)))
             page = parse_page(xml)
@@ -69,6 +71,10 @@ def _scan(store: Database, dispatcher, rebuild: bool) -> dict:
                 db.execute("DELETE FROM page_fts WHERE rowid IN (SELECT rowid FROM pages WHERE page_id NOT IN (SELECT page_id FROM seen))")
             db.execute("DELETE FROM pages WHERE page_id NOT IN (SELECT page_id FROM seen)")
         db.execute("INSERT OR REPLACE INTO pages SELECT * FROM staged")
+        # A concurrent writer may have issued a newer marker while this scan ran.
+        db.executemany("DELETE FROM dirty_pages WHERE page_id=? AND operation_id=? "
+                       "AND (? OR page_id IN (SELECT page_id FROM staged))",
+                       ((pid, op, tree.complete) for pid, op in dirty.items()))
         if store.fts:
             # Also backfill pages created when this SQLite build had no FTS5.
             rows = db.execute("SELECT rowid,title,content_text FROM pages WHERE rowid NOT IN (SELECT rowid FROM page_fts)")

@@ -48,6 +48,11 @@ def backup_page(folder: Path, xml: str, operation_id: str) -> Path:
     return path
 
 
+def existing_objects(page: ET.Element) -> list[bytes]:
+    """Content-bearing page objects; Office maintains style definitions separately."""
+    return [ET.tostring(obj) for obj in page if obj.tag == Q + "Title" or "objectID" in obj.attrib]
+
+
 class WriteService:
     def __init__(self, store: Database, dispatcher: Dispatcher) -> None:
         self.store = store
@@ -132,16 +137,29 @@ class WriteService:
                 delta = change_xml(page_id, request.body, request.title, page)
             stage = "backing up page"
             backup = backup_page(self.store.path.parent / "backups", original, preview_id)
+            # Office may keep the same page timestamp across changes. Account for writes
+            # during backup as well as edits between preview and commit.
+            with self.store.connect() as db:
+                db.execute("INSERT OR REPLACE INTO dirty_pages VALUES(?,?)", (page_id, preview_id))
+            stage = "rechecking page after backup"
+            if app.page(page_id, binary=True) != original:
+                raise ValueError("Page changed after backup. No update was sent.")
             stage = "submitting page update"
             app.update(delta, page.attrib["lastModifiedTime"])
             stage = "verifying submitted update"
-            updated = app.page(page_id)
+            updated = app.page(page_id, binary=True)
             result_page = page_root(updated, page_id)
             previous = {o.get("objectID") for o in page.findall(Q + "Outline")}
-            matches = any(o.get("objectID") not in previous and outline_text(o) == request.body
-                          for o in result_page.findall(Q + "Outline"))
-            if not matches or (request.title is not None and parse_page(updated)["title"] != request.title):
+            added = [o for o in result_page.findall(Q + "Outline") if o.get("objectID") not in previous]
+            if len(added) != 1 or outline_text(added[0]) != request.body:
                 raise RuntimeError("OneNote read-back did not match the submitted text.")
+            if request.title is not None:
+                if parse_page(updated)["title"] != request.title:
+                    raise RuntimeError("OneNote read-back did not match the submitted title.")
+            else:
+                result_page.remove(added[0])
+                if existing_objects(result_page) != existing_objects(page):
+                    raise RuntimeError("Existing page objects changed during the update.")
         except Exception as exc:  # noqa: BLE001 - a failure may follow a successful COM mutation
             detail = f"Failed while {stage}: {exc}"
             if page_id:

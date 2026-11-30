@@ -21,7 +21,10 @@ def plain_text(value: str, field: str, maximum: int) -> str:
         raise ValueError(f"{field} must contain 1 to {maximum} characters and some visible text.")
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", value):
         raise ValueError(f"{field} contains characters forbidden in XML.")
-    return value.replace("\r\n", "\n").replace("\r", "\n")
+    text = value.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+    if len(text) > maximum:
+        raise ValueError(f"{field} exceeds {maximum} characters after tab expansion.")
+    return text
 
 
 def page_root(xml: str, page_id: str) -> ET.Element:
