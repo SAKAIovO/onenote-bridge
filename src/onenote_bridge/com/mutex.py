@@ -7,8 +7,8 @@ import win32event
 
 
 @contextmanager
-def com_mutex(timeout_ms: int = 15000) -> Iterator[None]:
-    handle = win32event.CreateMutex(None, False, r"Local\OneNoteBridge_COM")
+def named_mutex(name: str, timeout_ms: int) -> Iterator[None]:
+    handle = win32event.CreateMutex(None, False, name)
     try:
         status = win32event.WaitForSingleObject(handle, timeout_ms)
         if status not in (win32event.WAIT_OBJECT_0, win32event.WAIT_ABANDONED):
@@ -19,3 +19,7 @@ def com_mutex(timeout_ms: int = 15000) -> Iterator[None]:
             win32event.ReleaseMutex(handle)
     finally:
         win32api.CloseHandle(handle)
+
+
+def com_mutex():
+    return named_mutex(r"Local\OneNoteBridge_COM", 15000)
