@@ -32,17 +32,19 @@ class Change:
 
 def backup_page(folder: Path, xml: str, operation_id: str) -> Path:
     # The unmodified XML contains the Page ID. Preserve its declared byte encoding.
-    declaration = re.match(r"""\s*<\?xml\s+[^?]*encoding=["']([^"']+)["']""", xml, re.I)
+    declaration = re.match(r"""\s*<\?xml\s+[^?]*encoding=["']([^"']+)["']""", xml, re.IGNORECASE)
     encoding = declaration[1] if declaration else "utf-8"
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     path = folder / f"{stamp}-{operation_id}.xml"
+    partial = path.with_suffix(".tmp")
     try:
         raw = xml.encode(encoding)
         folder.mkdir(parents=True, exist_ok=True)
-        with path.open("xb") as stream:
+        with partial.open("xb") as stream:
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
+        partial.rename(path)
     except (OSError, LookupError, UnicodeError) as exc:
         raise RuntimeError("Page backup failed. No page update was sent.") from exc
     return path
@@ -160,7 +162,7 @@ class WriteService:
                 result_page.remove(added[0])
                 if existing_objects(result_page) != existing_objects(page):
                     raise RuntimeError("Existing page objects changed during the update.")
-        except Exception as exc:  # noqa: BLE001 - a failure may follow a successful COM mutation
+        except Exception as exc:
             detail = f"Failed while {stage}: {exc}"
             if page_id:
                 detail += f" Inspect page {page_id}."

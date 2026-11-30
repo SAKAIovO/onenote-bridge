@@ -65,6 +65,8 @@ def main() -> int:
                 raise ValueError("Use a query of up to 512 characters and a limit of 1 to 100.")
             result = search(core.store, args.query, args.limit, args.section_id, args.notebook_id)
         else:
+            if args.body_stdin and not sys.stdin.isatty():
+                sys.stdin.reconfigure(encoding="utf-8-sig")
             body = sys.stdin.read(50001) if args.body_stdin else args.body
             mode = {"dry_run": not args.confirm, "confirm": args.confirm, "preview_id": args.preview_id}
             if args.command == "create-page":
@@ -72,6 +74,8 @@ def main() -> int:
                                                  notebook_id=args.notebook_id, **mode)
             else:
                 result = core.writes.append_page(args.page_id, body, **mode)
+        if not sys.stdout.isatty():
+            sys.stdout.reconfigure(encoding="utf-8")
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return int(result.get("onenote_connected") is False)
     except Exception as exc:  # noqa: BLE001 - CLI errors go to stderr and a nonzero exit status

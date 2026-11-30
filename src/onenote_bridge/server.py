@@ -1,7 +1,10 @@
 """MCP stdio interface. Logging belongs on stderr."""
+import sqlite3
+from contextlib import contextmanager
 from typing import Annotated, Literal
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field, StrictBool
 
@@ -18,6 +21,16 @@ Query = Annotated[str, Field(min_length=1, max_length=512)]
 Limit = Annotated[int, Field(ge=1, le=100)]
 Offset = Annotated[int, Field(ge=0)]
 Chars = Annotated[int, Field(ge=1, le=50000)]
+
+
+@contextmanager
+def write_errors():
+    # The SDK hides arbitrary Python exceptions. Expose the service's diagnostic
+    # without sending the request body or logging a traceback at the tool boundary.
+    try:
+        yield
+    except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
+        raise ToolError(str(exc)) from None
 
 
 def make_server(core: Bridge) -> MCPServer:
@@ -82,14 +95,16 @@ def make_server(core: Bridge) -> MCPServer:
                     dry_run: StrictBool = True, confirm: StrictBool = False,
                     preview_id: str | None = None) -> dict:
         """Preview a new plain-text page. After approval submit the same content and preview ID."""
-        return core.writes.create_page(section_id, title, body, notebook_id=notebook_id,
-                                       dry_run=dry_run, confirm=confirm, preview_id=preview_id)
+        with write_errors():
+            return core.writes.create_page(section_id, title, body, notebook_id=notebook_id,
+                                           dry_run=dry_run, confirm=confirm, preview_id=preview_id)
 
     @server.tool(annotations=WRITE)
     def append_page(page_id: Id, body: str, dry_run: StrictBool = True, confirm: StrictBool = False,
                     preview_id: str | None = None) -> dict:
         """Preview adding a new text outline. Submit the approved preview once to append it."""
-        return core.writes.append_page(page_id, body, dry_run=dry_run, confirm=confirm,
-                                       preview_id=preview_id)
+        with write_errors():
+            return core.writes.append_page(page_id, body, dry_run=dry_run, confirm=confirm,
+                                           preview_id=preview_id)
 
     return server

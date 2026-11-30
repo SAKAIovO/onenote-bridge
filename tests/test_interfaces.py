@@ -4,6 +4,7 @@ import sys
 from xml.etree.ElementTree import ParseError
 
 import pytest
+from mcp import Client, StdioServerParameters
 
 from onenote_bridge import cli
 from onenote_bridge.com.dispatcher import Dispatcher
@@ -116,3 +117,17 @@ def test_connection_failure_is_actionable(bridge):
         assert not health["onenote_connected"] and "Cannot connect to OneNote" in health["error"]
     finally:
         dispatcher.close()
+
+
+def test_stdio_client_receives_read_results_and_actionable_write_denial(tmp_path):
+    async def check():
+        params = StdioServerParameters(command=sys.executable, args=["-m", "onenote_bridge", "serve"],
+                                       env={"LOCALAPPDATA": str(tmp_path), "ONENOTE_WRITE_ENABLED": "0"})
+        async with Client(params) as client:
+            status = await client.call_tool("index_status", {})
+            assert json.loads(status.content[0].text)["page_count"] == 0
+            denial = await client.call_tool("append_page", {"page_id": "P", "body": "private draft",
+                                            "dry_run": False, "confirm": True})
+            assert denial.is_error and "Writing is disabled" in denial.content[0].text
+            assert "private draft" not in denial.content[0].text
+    asyncio.run(check())
