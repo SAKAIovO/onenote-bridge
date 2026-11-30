@@ -33,15 +33,15 @@ def hierarchy(xml: str) -> Hierarchy:
         modified = node.get("lastModifiedTime", "")
         if kind == "Notebook":
             book = ident
-            result.notebooks.append(dict(notebook_id=book, name=name, path=node.get("path", ""),
-                                         last_modified=modified))
+            result.notebooks.append({"notebook_id": book, "name": name, "path": node.get("path", ""),
+                                         "last_modified": modified})
         elif kind in {"Section", "SectionGroup"}:
             section = ident
-            result.sections.append(dict(section_id=ident, notebook_id=book, parent_id=parent,
-                                        name=name, path=node.get("path", ""), kind=kind))
+            result.sections.append({"section_id": ident, "notebook_id": book, "parent_id": parent,
+                                        "name": name, "path": node.get("path", ""), "kind": kind})
         else:
-            result.pages.append(dict(page_id=ident, section_id=section, notebook_id=book,
-                                     title=name, last_modified=modified))
+            result.pages.append({"page_id": ident, "section_id": section, "notebook_id": book,
+                                     "title": name, "last_modified": modified})
         for child in node:
             visit(child, book, section, ident)
 

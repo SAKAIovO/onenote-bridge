@@ -1,6 +1,6 @@
 """Incremental sync with disk-backed staging and atomic publication."""
 import hashlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from ..models import hierarchy
 from ..parser.onenote_xml import parse_page, render
@@ -9,7 +9,7 @@ from .database import Database
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def digest(value: str) -> str:

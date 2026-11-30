@@ -30,7 +30,7 @@ class Bridge:
         try:
             self.tree(2)
             connected, error = True, None
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - doctor reports dispatcher and parser failures
             connected, error = False, str(exc)
         return {"onenote_connected": connected, "error": error, "sqlite": sqlite3.sqlite_version,
                 "pywin32": version("pywin32"), "mcp": version("mcp"), "fts5": self.store.fts,

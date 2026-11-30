@@ -2,9 +2,9 @@
 from collections import Counter
 from typing import Protocol
 
+from ..storage.database import Database
 from .engine import search
 from .tokenizer import tokens
-from ..storage.database import Database
 
 
 class RelatedProvider(Protocol):

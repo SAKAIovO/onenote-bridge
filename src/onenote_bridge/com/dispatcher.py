@@ -66,7 +66,7 @@ class Dispatcher:
                                 ) from exc
                         result = operation(app)
                     future.set_result(result)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - forward the operation error to its caller
                     future.set_exception(exc.with_traceback(None))
         finally:
             if app is not None:

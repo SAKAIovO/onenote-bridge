@@ -4,10 +4,10 @@ Use its typed vtable because Click-to-Run can return TYPE_E_LIBNOTREGISTERED
 from IDispatch.Invoke even when the native interface is available.
 """
 import ctypes as ct
-from contextlib import ExitStack
-from datetime import datetime, timezone
-from uuid import UUID
 import winreg
+from contextlib import ExitStack
+from datetime import UTC, datetime
+from uuid import UUID
 
 import pythoncom
 
@@ -115,7 +115,7 @@ class OneNote:
         stamp = datetime.fromisoformat(last_modified)
         if stamp.tzinfo is None:
             raise ValueError("Expected a UTC modification timestamp")
-        days = (stamp - datetime(1899, 12, 30, tzinfo=timezone.utc)).total_seconds() / 86400
+        days = (stamp - datetime(1899, 12, 30, tzinfo=UTC)).total_seconds() / 86400
         if days <= 0:
             raise ValueError("A positive expected modification date is required")
         self._call("UpdatePageContent", (BSTR, DATE, I4, BOOL), delta, days, SCHEMA, 0)

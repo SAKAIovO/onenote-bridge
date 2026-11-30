@@ -49,8 +49,8 @@ def placeholder(node: ET.Element, oid: str) -> dict:
     name = local(node)
     kind = {"Image": "image", "InsertedFile": "attachment"}.get(name, "unsupported")
     label = node.get("preferredName") or node.get("alt") or name
-    return dict(type=kind, object_id=node.get("objectID", oid), element=name,
-                text=f"[{kind}: {label}]")
+    return {"type": kind, "object_id": node.get("objectID", oid), "element": name,
+                "text": f"[{kind}: {label}]"}
 
 
 def blocks(node: ET.Element, depth: int = 0, oid: str = "") -> list[dict]:
@@ -59,12 +59,12 @@ def blocks(node: ET.Element, depth: int = 0, oid: str = "") -> list[dict]:
     kind = local(node)
     if kind == "T":
         text = inline(node.text or "")
-        return [dict(type="paragraph", object_id=oid, text="".join(text.plain),
-                     markdown="".join(text.markdown), links=text.links, depth=depth)]
+        return [{"type": "paragraph", "object_id": oid, "text": "".join(text.plain),
+                     "markdown": "".join(text.markdown), "links": text.links, "depth": depth}]
     if kind == "Table":
         rows = [[blocks(cell, depth, oid) for cell in row.findall(Q + "Cell")]
                 for row in node.findall(Q + "Row")]
-        return [dict(type="table", object_id=oid, rows=rows)]
+        return [{"type": "table", "object_id": oid, "rows": rows}]
     if kind in {"Outline", "OEChildren", "OE", "Cell"}:
         list_info = node.find(Q + "List")
         number = list_info is not None and list_info.find(Q + "Number") is not None
@@ -93,12 +93,12 @@ def parse_page(xml: str) -> dict:
         if kind in {"Title", "QuickStyleDef", "TagDef", "Meta", "PageSettings", "MediaPlaylist"}:
             continue
         if kind == "Outline":
-            content.append(dict(type="outline", object_id=child.get("objectID", ""),
-                                children=blocks(child)))
+            content.append({"type": "outline", "object_id": child.get("objectID", ""),
+                                "children": blocks(child)})
         else:
             content.extend(blocks(child))
-    return dict(page_id=page.attrib["ID"], title=title,
-                last_modified=page.get("lastModifiedTime", ""), content=content)
+    return {"page_id": page.attrib["ID"], "title": title,
+                "last_modified": page.get("lastModifiedTime", ""), "content": content}
 
 
 def render(items: list[dict], markdown: bool = True) -> str:

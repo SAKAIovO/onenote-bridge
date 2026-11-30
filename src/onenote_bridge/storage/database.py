@@ -1,9 +1,9 @@
 """SQLite connections, local paths and schema."""
 import os
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from collections.abc import Iterator
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS notebooks(
