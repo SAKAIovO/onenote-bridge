@@ -22,6 +22,9 @@ INSERT OR IGNORE INTO sync_state VALUES(1,NULL,'never',0);
 CREATE TABLE IF NOT EXISTS write_audit(
  operation_id TEXT PRIMARY KEY, operation_type TEXT, page_id TEXT, timestamp TEXT,
  before_hash TEXT, after_hash TEXT, result TEXT, error_message TEXT);
+CREATE TABLE IF NOT EXISTS write_previews(
+ preview_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL, revision TEXT NOT NULL,
+ expires_at INTEGER NOT NULL);
 """
 
 

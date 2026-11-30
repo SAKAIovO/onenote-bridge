@@ -57,7 +57,13 @@ class Dispatcher:
                 try:
                     with self.mutex():
                         if app is None:
-                            app = self.factory()
+                            try:
+                                app = self.factory()
+                            except (OSError, pythoncom.com_error, RuntimeError) as exc:
+                                raise RuntimeError(
+                                    "Cannot connect to OneNote. Open Office desktop OneNote "
+                                    "in this Windows session and check COM registration."
+                                ) from exc
                         result = operation(app)
                     future.set_result(result)
                 except Exception as exc:

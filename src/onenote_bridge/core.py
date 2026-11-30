@@ -1,6 +1,5 @@
 """Live OneNote reads and local index operations for CLI and MCP clients."""
 import json
-import os
 import sqlite3
 from importlib.metadata import version
 from typing import Literal
@@ -10,6 +9,7 @@ from .models import hierarchy
 from .parser.onenote_xml import markdown, parse_page
 from .search.related import RelatedProvider, lexical_related
 from .storage.database import Database
+from .writes import WriteService, writes_enabled
 
 
 def window(items: list, offset: int, limit: int) -> dict:
@@ -24,6 +24,7 @@ class Bridge:
         self.store = store or Database()
         self.dispatcher = dispatcher or Dispatcher()
         self.related = related
+        self.writes = WriteService(self.store, self.dispatcher)
 
     def health(self) -> dict:
         try:
@@ -33,7 +34,7 @@ class Bridge:
             connected, error = False, str(exc)
         return {"onenote_connected": connected, "error": error, "sqlite": sqlite3.sqlite_version,
                 "pywin32": version("pywin32"), "mcp": version("mcp"), "fts5": self.store.fts,
-                "write_enabled": os.getenv("ONENOTE_WRITE_ENABLED", "0") == "1"}
+                "write_enabled": writes_enabled()}
 
     def tree(self, scope: int):
         return hierarchy(self.dispatcher.call(lambda app: app.hierarchy("", scope)))

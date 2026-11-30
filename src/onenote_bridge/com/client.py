@@ -36,7 +36,15 @@ class OneNoteError(RuntimeError):
 
     def __init__(self, method: str, code: int):
         self.hresult = code & 0xFFFFFFFF
-        super().__init__(f"{method}: HRESULT 0x{self.hresult:08X}")
+        detail = {
+            0x80042000: "malformed OneNote XML",
+            0x80042001: "invalid OneNote XML",
+            0x80042004: "target section does not exist",
+            0x80042005: "target page does not exist",
+            0x80042010: "page changed since it was read",
+            0x80042014: "target OneNote object does not exist",
+        }.get(self.hresult, "OneNote COM call failed")
+        super().__init__(f"{method}: {detail} (HRESULT 0x{self.hresult:08X})")
 
 
 class OneNote:
@@ -108,4 +116,6 @@ class OneNote:
         if stamp.tzinfo is None:
             raise ValueError("Expected a UTC modification timestamp")
         days = (stamp - datetime(1899, 12, 30, tzinfo=timezone.utc)).total_seconds() / 86400
+        if days <= 0:
+            raise ValueError("A positive expected modification date is required")
         self._call("UpdatePageContent", (BSTR, DATE, I4, BOOL), delta, days, SCHEMA, 0)
