@@ -1,7 +1,39 @@
 # 参与开发
 
-从 `main` 创建功能或修复分支。v0.1 在 `feat/v0.1-implementation` 上开发。依赖变更请同步更新 `pyproject.toml` 和 `uv.lock`。
+v0.1 使用 `feat/v0.1-implementation`，新功能按维护者的分支安排开发。依赖变更同步维护 `pyproject.toml` 和 `uv.lock`。按功能使用 Conventional Commits，明确暂存路径，提交前检查 `git diff --check`、`git diff --cached` 和工作树。合并目标为 `main`。推送、选择许可证及变更仓库可见性由维护者决定。
 
-按功能阶段提交。显式暂存相关路径，检查 `git status --short`、`git diff --check` 和 `git diff --cached`，提交后检查日志及工作树。通过指向 `main` 的 Pull Request 交付。
+## 本地检查
 
-测试 fixture 使用虚构的页面内容、对象 ID 和链接。真实 OneNote 集成测试在当前用户的 Windows 桌面会话运行。写入集成测试还需要维护者指定 `ONENOTE_TEST_SECTION_ID`。
+在 Windows 仓库根目录执行：
+
+```powershell
+uv sync --locked --python 3.12
+uv run --locked ruff check .
+uv run --locked pytest -q --strict-markers -m "not integration"
+uv build
+```
+
+普通测试使用临时 SQLite、合成 XML 和可控的 OneNote 适配器。在 Windows STA 线程上验证调用路径，无需安装或启动 OneNote。MCP 测试覆盖工具分派和实际 stdio 子进程。索引测试覆盖 FTS5 和子串降级路径。加入回归测试时只使用虚构的页面、对象 ID 和链接。
+
+## 本地真实 COM 测试
+
+需要已安装并可连接的 Office 16 桌面 OneNote、交互式 Windows 用户会话、可写的本地临时目录，以及创建本地笔记本的权限。普通 `pytest` 会跳过此项。单独启用：
+
+```powershell
+$env:ONENOTE_RUN_INTEGRATION = '1'
+try {
+    uv run --locked pytest -q --strict-markers -m integration
+} finally {
+    Remove-Item Env:\ONENOTE_RUN_INTEGRATION -ErrorAction SilentlyContinue
+}
+```
+
+测试每次创建唯一的临时目录、笔记本、分区、索引与备份。从 COM 层级核实笔记本路径和分区归属后才创建测试页面。它经 MCP 创建、经 CLI 追加、回读、逐字节核对备份，并分别验证过期预览和原生日期冲突。写入开关只在测试进程内临时设置。退出时非强制关闭专用笔记本并清理目录。异常中断或路径归属核验失败时，需手动核对以 `OneNoteBridge-test-` 开头的临时目录。此测试不接受现有分区 ID。
+
+若桌面会话不允许自动创建隔离笔记本，可在 OneNote 中手工创建新的本地临时笔记本及分区，通过 `list_sections` 核实归属。按照 README 对该分区创建虚构页面、追加两行文本、比较写前备份与原页，再尝试提交已使用的预览 ID。最后只关闭并清理自己创建的测试笔记本。
+
+## CI 与发布
+
+`Windows CI` 在 push 和 pull request 上运行。Windows Hosted Runner 使用 Python 3.11 与 3.12，通过锁文件安装依赖，运行 Ruff，构建 sdist 和 wheel，在测试环境安装 wheel、检查入口并运行全部非集成测试。真实 Office 场景留在本地桌面运行。
+
+交付前检查 wheel 和 sdist 清单、Git 暂存区与忽略规则。保留可核查的测试计数、提交 ID 和未验证项。不得提交个人 SQLite、XML、备份、笔记本、日志或凭据。许可证和公开发布条件见[公开前准备](docs/OPEN_SOURCE_READINESS.md)。
