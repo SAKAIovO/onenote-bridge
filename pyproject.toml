@@ -13,6 +13,9 @@ dependencies = [
     "pywin32>=312; sys_platform == 'win32'",
 ]
 
+[project.scripts]
+onenote-bridge = "onenote_bridge.cli:main"
+
 [dependency-groups]
 dev = ["pip-audit", "pytest", "ruff"]
 
