@@ -26,3 +26,9 @@ line-length = 100
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["integration: uses the locally installed OneNote desktop application"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/onenote_bridge"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/onenote_bridge/**/*.py", "/pyproject.toml", "/README.md"]

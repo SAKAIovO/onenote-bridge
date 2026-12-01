@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from unittest.mock import Mock
 from xml.etree import ElementTree as ET
@@ -6,7 +7,7 @@ import pytest
 
 from onenote_bridge.com.client import OneNote, OneNoteError
 from onenote_bridge.models import Q
-from onenote_bridge.parser.write_xml import outline_text
+from onenote_bridge.parser.write_xml import change_xml, outline_text
 
 
 def commit(preview):
@@ -72,21 +73,44 @@ def test_append_is_additive_and_backup_is_original(enabled, app):
     assert float(root[0].find(Q + "Position").get("y")) > 125
     assert stamp == ET.fromstring(original).attrib["lastModifiedTime"]
     assert ET.fromstring(app.pages["P"]).find(Q + "Image").find(Q + "Data").text == "AQID"
-    with pytest.raises(ValueError, match="Preview"):
-        enabled.append_page("P", body, **commit(preview))
+    assert ET.fromstring(app.pages["P"]).find(f"{Q}Title/{Q}OE/{Q}T").text == "合成页面"
+    assert enabled.append_page("P", body, **commit(preview)) == result
     assert len(app.updates) == 1
 
 
 def test_create_is_single_use_and_bound_to_exact_request(enabled, app):
     preview = enabled.create_page("S", "<T>&", "First\r\nSecond", notebook_id="B")
+    assert preview["suggested_title"] == "<T>&" and preview["title"] is None
     options = commit(preview)
     with pytest.raises(ValueError, match="Preview"):
         enabled.create_page("S", "different", "First\nSecond", notebook_id="B", **options)
     result = enabled.create_page("S", "<T>&", "First\nSecond", notebook_id="B", **options)
-    assert result["page_id"] == "NEW-1" and result["title"] == "<T>&"
-    with pytest.raises(ValueError, match="Preview"):
-        enabled.create_page("S", "<T>&", "First\nSecond", notebook_id="B", **options)
-    assert app.creates == 1
+    assert result["page_id"] == "NEW-1" and result["title"] != "<T>&"
+    assert result["page_created"] and result["status"] == "partial_success"
+    assert result["suggested_title"] == "<T>&" and result["title_status"] == "manual_required"
+    assert result["title_action"] == "skipped" and result["title_applied"] is False
+    assert enabled.create_page("S", "<T>&", "First\nSecond", notebook_id="B", **options) == result
+    assert app.creates == len(app.updates) == 1
+    delta = ET.fromstring(app.updates[0][0])
+    assert set(delta.attrib) == {"ID"} and [n.tag for n in delta] == [Q + "Outline"]
+    assert outline_text(delta[0]) == "First\nSecond"
+    row = enabled.audit.lookup(preview["preview_id"])
+    saved = json.loads(row["receipt"])
+    assert (row["result"], row["phase"]) == ("succeeded", "body_verified")
+    assert saved["page_created"] and saved["content_status"] == "written" and saved["verified"]
+    assert saved["verification_scope"] == "body" and saved["concurrency_guarantee"] == "none"
+    assert saved["title_action"] == "skipped" and not saved["title_applied"]
+    # A completed create spends its preview and leaves only its final audit record.
+    with enabled.store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM write_previews").fetchone()[0] == 0
+        assert [r[0] for r in db.execute("SELECT operation_type FROM write_audit")] == ["create"]
+
+
+def test_create_without_suggestion(enabled):
+    preview = enabled.create_page("S", body="text")
+    result = enabled.create_page("S", body="text", **commit(preview))
+    assert preview["suggested_title"] is result["suggested_title"] is None
+    assert result["content_status"] == "written" and result["title_applied"] is False
 
 
 def test_changed_content_since_preview_even_with_same_timestamp(enabled, app):
@@ -104,7 +128,8 @@ def test_native_conflict_after_backup_is_reported_once(enabled, app, monkeypatch
     with pytest.raises(RuntimeError, match="page changed"):
         enabled.append_page("P", "idea", **commit(preview))
     assert update.call_count == 1
-    assert len(list((enabled.store.path.parent / "backups").glob("*.xml"))) == 1
+    assert not list((enabled.store.path.parent / "backups").iterdir())
+    assert enabled.audit.show(preview["preview_id"])["backup_events"][-1]["event"] == "removed"
     with pytest.raises(ValueError, match="already used"):
         enabled.append_page("P", "idea", **commit(preview))
 
@@ -155,13 +180,16 @@ def test_unusable_source_refused(enabled, app, old, new):
 def test_partial_creation_reports_id_and_cannot_replay(enabled, app, monkeypatch):
     preview = enabled.create_page("S", "Title", "private draft")
     monkeypatch.setattr(app, "update", Mock(side_effect=OneNoteError("UpdatePageContent", 0x80042001)))
-    with pytest.raises(RuntimeError, match="Inspect page NEW-1") as error:
-        enabled.create_page("S", "Title", "private draft", **commit(preview))
-    assert "private draft" not in str(error.value)
+    partial = enabled.create_page("S", "Title", "private draft", **commit(preview))
+    assert partial["page_created"] and partial["page_id"] == "NEW-1"
+    assert partial["status"] == "partial_success" and partial["content_status"] == "not_written"
+    assert partial["error_code"] == "0x80042001"
+    assert not partial["verified"] and partial["title_action"] == "skipped"
+    assert partial["suggested_title"] == "Title" and "private draft" not in str(partial)
     with enabled.store.connect() as db:
         assert "private draft" not in "\n".join(db.iterdump())
-    with pytest.raises(ValueError, match="already used"):
-        enabled.create_page("S", "Title", "private draft", **commit(preview))
+    assert enabled.create_page("S", "Title", "private draft", **commit(preview)) == partial
+    assert enabled.audit.lookup(preview["preview_id"])["result"] == "failed"
     assert app.creates == 1
 
 
@@ -177,9 +205,13 @@ def test_readback_mismatch_does_not_retry(enabled, app, monkeypatch):
 def test_native_update_forwards_utc_date_schema_and_force_false():
     adapter = OneNote.__new__(OneNote)
     adapter._call = Mock()
-    adapter.update("<delta/>", "2026-01-01T08:00:00.000+08:00")
+    delta = change_xml("P", "body", None)
+    adapter.update(delta, "2026-01-01T08:00:00.000+08:00")
     name, _, xml, date, schema, force = adapter._call.call_args.args
-    assert (name, xml, date, schema, force) == ("UpdatePageContent", "<delta/>", 46023, 2, 0)
+    assert (name, xml, date, schema, force) == ("UpdatePageContent", delta, 46023, 2, 0)
     with pytest.raises(ValueError):
-        adapter.update("<delta/>", "1899-12-30T00:00:00Z")
+        adapter.update(delta, "1899-12-30T00:00:00Z")
+    for unsafe in (delta.replace("Outline", "Title"), delta.replace('ID="P"', 'ID="P" name="New"')):
+        with pytest.raises(ValueError, match="body outline"):
+            adapter.update(unsafe, "2026-01-01T08:00:00.000+08:00")
     assert adapter._call.call_count == 1

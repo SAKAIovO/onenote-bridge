@@ -27,13 +27,17 @@ def plain_text(value: str, field: str, maximum: int) -> str:
     return text
 
 
+class PageIdentityError(ValueError):
+    """The response identifies a different page or schema."""
+
+
 def page_root(xml: str, page_id: str) -> ET.Element:
     try:
         page = ET.fromstring(xml)
     except ET.ParseError as exc:
         raise ValueError("Invalid OneNote page XML.") from exc
     if page.tag != Q + "Page" or page.get("ID") != page_id:
-        raise ValueError("Unexpected OneNote page identity or schema.")
+        raise PageIdentityError("Unexpected OneNote page identity or schema.")
     try:
         stamp = datetime.fromisoformat(page.get("lastModifiedTime", ""))
         if stamp.tzinfo is None or stamp <= datetime(1899, 12, 30, tzinfo=UTC):
@@ -43,11 +47,24 @@ def page_root(xml: str, page_id: str) -> ET.Element:
     return page
 
 
-def change_xml(page_id: str, body: str, title: str | None, original: ET.Element | None) -> str:
+def same_body(before: ET.Element, after: ET.Element, *, creating: bool) -> bool:
+    """Compare the existing body independently of edits to the page heading."""
+    ignored = {"name", "lastModifiedTime"}
+    if creating and "lang" not in before.attrib:
+        ignored.add("lang")  # Office initializes the language on the first edit.
+    office_styles_and_title = {Q + tag for tag in ("Title", "QuickStyleDef", "TagDef")}
+
+    def snapshot(page):
+        attrs = {k: v for k, v in page.attrib.items() if k not in ignored}
+        objects = [ET.tostring(obj) for obj in page if obj.tag not in office_styles_and_title]
+        return attrs, objects
+
+    return snapshot(before) == snapshot(after)
+
+
+def change_xml(page_id: str, body: str, original: ET.Element | None,
+               operation_id: str | None = None) -> str:
     page = ET.Element(Q + "Page", ID=page_id)
-    if title is not None:
-        heading = ET.SubElement(ET.SubElement(page, Q + "Title"), Q + "OE")
-        ET.SubElement(heading, Q + "T").text = escape(title)
     bottom = 80.0
     if original is not None:
         for obj in original:
@@ -62,6 +79,8 @@ def change_xml(page_id: str, body: str, title: str | None, original: ET.Element 
                 bottom = max(bottom, edge)
     outline = ET.SubElement(page, Q + "Outline")
     ET.SubElement(outline, Q + "Position", x="36", y=f"{bottom + 24:.2f}")
+    if operation_id:
+        ET.SubElement(outline, Q + "Meta", name="OneNoteBridgeOperation", content=operation_id)
     children = ET.SubElement(outline, Q + "OEChildren")
     for line in body.split("\n"):
         oe = ET.SubElement(children, Q + "OE")

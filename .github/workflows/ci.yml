@@ -25,11 +25,11 @@ jobs:
       - name: Lint
         run: .\.venv\Scripts\ruff.exe check .
       - name: Build source distribution and wheel
-        run: uv build --python ${{ matrix.python }}
+        run: .\.venv\Scripts\python.exe tools/build_candidate.py build/workspace-candidate
       - name: Install and smoke-test the built wheel
         shell: pwsh
         run: |
-          uv pip install --no-deps (Get-ChildItem dist/*.whl).FullName
+          uv pip install --no-deps (Get-ChildItem build/workspace-candidate/*.whl).FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.venv\Scripts\onenote-bridge.exe --help
       - name: Unit, mock COM and interface regressions

@@ -36,7 +36,7 @@ class Dispatcher:
             return future.result(timeout or self.timeout)
         except TimeoutError:
             if not future.done() and not future.cancel():
-                raise TimeoutError("OneNote operation is still running. Check the result before retrying.") from None
+                raise TimeoutError("OneNote operation is still running. Query get_operation_status or operation-status using the preview ID.") from None
             raise
 
     def _run(self) -> None:

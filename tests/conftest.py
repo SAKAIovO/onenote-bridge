@@ -3,11 +3,12 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from onenote_bridge.com.client import OneNoteError
+from onenote_bridge.com.client import OneNoteError, PageConflict
 from onenote_bridge.com.dispatcher import Dispatcher
 from onenote_bridge.core import Bridge
 from onenote_bridge.models import NS, Q
 from onenote_bridge.parser.onenote_xml import parse_page
+from onenote_bridge.parser.write_xml import same_body
 from onenote_bridge.storage.database import Database
 
 STAMP = "2026-01-01T08:00:00.000Z"
@@ -55,20 +56,21 @@ class FakeOneNote:
         self.pages[pid] = f'<Page xmlns="{NS}" ID="{pid}" lastModifiedTime="{STAMP}"/>'
         return pid
 
-    def update(self, delta, last_modified):
-        self.updates.append((delta, last_modified))
+    def update(self, delta, last_modified, *, expected_xml=None):
         change = ET.fromstring(delta)
         pid = change.attrib["ID"]
+        if expected_xml is not None and not same_body(
+                ET.fromstring(expected_xml), ET.fromstring(self.pages[pid]), creating=True):
+            raise PageConflict("Conflict: new page changed immediately before the native update.")
+        self.updates.append((delta, last_modified))
         page = ET.fromstring(self.pages[pid])
         if last_modified != page.attrib["lastModifiedTime"]:
             raise OneNoteError("UpdatePageContent", 0x80042010)
-        for child in change:
-            if child.tag == Q + "Title":
-                assert page.find(Q + "Title") is None
-            else:
-                assert child.tag == Q + "Outline" and "objectID" not in child.attrib
-                child.set("objectID", f"added-{len(self.updates)}")
-            page.append(child)
+        assert set(change.attrib) == {"ID"} and len(change) == 1
+        child = change[0]
+        assert child.tag == Q + "Outline" and "objectID" not in child.attrib
+        child.set("objectID", f"added-{len(self.updates)}")
+        page.append(child)
         page.set("lastModifiedTime", f"2026-01-02T08:00:{len(self.updates):02}.000Z")
         page.set("name", parse_page(ET.tostring(page, encoding="unicode"))["title"])
         self.pages[pid] = ET.tostring(page, encoding="unicode")
@@ -84,7 +86,7 @@ def bridge(app, tmp_path, monkeypatch):
     monkeypatch.delenv("ONENOTE_WRITE_ENABLED", raising=False)
     dispatcher = Dispatcher(factory=lambda: app)
     try:
-        yield Bridge(Database(tmp_path / "index.sqlite3"), dispatcher)
+        yield Bridge(Database(tmp_path / "private" / "index.sqlite3"), dispatcher)
     finally:
         dispatcher.close()
 

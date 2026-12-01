@@ -1,12 +1,14 @@
 import asyncio
 import json
 import sys
+from unittest.mock import Mock
 from xml.etree.ElementTree import ParseError
 
 import pytest
 from mcp import Client, StdioServerParameters
 
 from onenote_bridge import cli
+from onenote_bridge.com.client import OneNoteError
 from onenote_bridge.com.dispatcher import Dispatcher
 from onenote_bridge.core import Bridge
 from onenote_bridge.parser.onenote_xml import markdown, parse_page
@@ -34,16 +36,16 @@ def test_index_search_incremental_and_atomic_refresh(bridge, app, fts, monkeypat
         assert store.fts, "The CI interpreter must provide FTS5"
     assert refresh(store, bridge.dispatcher)["updated"] == 1
     assert refresh(store, bridge.dispatcher)["skipped"] == 1
-    assert search(store, "研究", notebook_id="B")["results"][0]["page_id"] == "P"
-    assert not search(store, "研究", section_id="other")["results"]
-    assert not search(store, "%_")["results"]
+    assert search(store, "研究", notebook_id="B", dispatcher=bridge.dispatcher)["results"][0]["page_id"] == "P"
+    assert not search(store, "研究", section_id="other", dispatcher=bridge.dispatcher)["results"]
+    assert not search(store, "%_", dispatcher=bridge.dispatcher)["results"]
     if fts:
-        assert search(store, "source 研究")["results"]
+        assert search(store, "source 研究", dispatcher=bridge.dispatcher)["results"]
     monkeypatch.setattr(app, "page", lambda pid: "<malformed")
     with pytest.raises(ParseError):
         refresh(store, bridge.dispatcher, rebuild=True)
     assert store.status()["status"] == "failed"
-    assert search(store, "研究")["results"][0]["page_id"] == "P"
+    assert search(store, "研究", dispatcher=bridge.dispatcher)["results"][0]["page_id"] == "P"
     app.pages.clear()
     assert refresh(store, bridge.dispatcher)["page_count"] == 0
 
@@ -78,7 +80,7 @@ def test_refresh_picks_up_append_despite_unchanged_office_timestamp(bridge, enab
                                  preview_id=preview["preview_id"])
     app.pages["P"] = app.pages["P"].replace(result["last_modified"], preview["last_modified"])
     assert refresh(bridge.store, bridge.dispatcher)["updated"] == 1
-    assert search(bridge.store, "New material")["results"][0]["page_id"] == "P"
+    assert search(bridge.store, "New material", dispatcher=bridge.dispatcher)["results"][0]["page_id"] == "P"
     assert refresh(bridge.store, bridge.dispatcher)["updated"] == 0
 
 
@@ -89,7 +91,8 @@ def test_mcp_registered_tools_and_dispatch(bridge, enabled):
         assert not reply.is_error
         return json.loads(reply.content[0].text)
 
-    assert len(asyncio.run(server.list_tools())) == 12
+    assert len(asyncio.run(server.list_tools())) == 13
+    assert call("get_operation_status", operation_id="absent")["state"] == "not_registered"
     assert call("health_check")["onenote_connected"]
     assert call("list_notebooks")["items"][0]["notebook_id"] == "B"
     assert len(call("list_sections", notebook_id="B")["items"]) == 2
@@ -117,6 +120,30 @@ def test_connection_failure_is_actionable(bridge):
         assert not health["onenote_connected"] and "Cannot connect to OneNote" in health["error"]
     finally:
         dispatcher.close()
+
+
+@pytest.mark.parametrize("reject_body", [False, True])
+def test_create_receipt_shared_by_mcp_and_cli(bridge, enabled, app, monkeypatch, capsys, reject_body):
+    server = make_server(bridge)
+    def mcp(**params):
+        reply = asyncio.run(server.call_tool("create_page", params))
+        assert not reply.is_error
+        return json.loads(reply.content[0].text)
+
+    request = {"section_id": "S", "body": "Shared body"}
+    token = mcp(**request)["preview_id"]
+    if reject_body:
+        monkeypatch.setattr(app, "update", Mock(side_effect=OneNoteError("UpdatePageContent", 0x80042010)))
+    monkeypatch.setattr(cli, "Bridge", lambda: Bridge(bridge.store, Dispatcher(factory=lambda: app)))
+    monkeypatch.setattr(sys, "argv", ["onenote-bridge", "create-page", "--section-id", "S",
+                        "--body", request["body"], "--confirm", "--preview-id", token])
+    assert cli.main() == int(reject_body)
+    cli_result = json.loads(capsys.readouterr().out)
+    assert cli_result == mcp(**request, preview_id=token, confirm=True, dry_run=False)
+    assert cli_result["page_created"] and cli_result["status"] == "partial_success"
+    assert cli_result["suggested_title"] is None and cli_result["title_applied"] is False
+    assert cli_result["content_status"] == ("not_written" if reject_body else "written")
+    assert "manually" in cli_result["action_required"] and app.creates == 1
 
 
 def test_stdio_client_receives_read_results_and_actionable_write_denial(tmp_path):

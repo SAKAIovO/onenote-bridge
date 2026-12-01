@@ -8,8 +8,12 @@ import winreg
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from uuid import UUID
+from xml.etree import ElementTree as ET
 
 import pythoncom
+
+from ..models import Q
+from ..parser.write_xml import page_root, same_body
 
 TYPELIB = "{0EA692EE-BB50-4E3C-AEF0-356D91732725}"
 INTERFACE = "{452AC71A-B655-4967-A208-A4CC39DD7949}"
@@ -47,6 +51,10 @@ class OneNoteError(RuntimeError):
         super().__init__(f"{method}: {detail} (HRESULT 0x{self.hresult:08X})")
 
 
+class PageConflict(ValueError):
+    """A final native preflight detected a changed page before submission."""
+
+
 class OneNote:
     """Owned and released by a single initialized STA."""
 
@@ -70,7 +78,7 @@ class OneNote:
             ct.WINFUNCTYPE(ct.c_ulong, BSTR)(self.vtable[2])(self.ptr)
             self.ptr = BSTR()
 
-    def _call(self, method: str, types: tuple, *values):
+    def _call(self, method: str, types: tuple, *values, before_invoke=None):
         func = ct.WINFUNCTYPE(I4, BSTR, *types)(self.vtable[self.slots[method]])
         args = []
         result = BSTR()
@@ -85,6 +93,8 @@ class OneNote:
                     value = ct.byref(result)
                 args.append(value)
             try:
+                if before_invoke is not None:
+                    before_invoke()
                 hr = func(self.ptr, *args)
                 if hr < 0:
                     raise OneNoteError(method, hr)
@@ -111,11 +121,23 @@ class OneNote:
     def create(self, section_id: str) -> str:
         return self._call("CreateNewPage", (BSTR, OUT, I4), section_id, None, 1)
 
-    def update(self, delta: str, last_modified: str) -> None:
+    def update(self, delta: str, last_modified: str, *, expected_xml: str | None = None) -> None:
+        change = ET.fromstring(delta)
+        if (change.tag != Q + "Page" or set(change.attrib) != {"ID"} or len(change) != 1
+                or change[0].tag != Q + "Outline" or change.find(".//" + Q + "Title") is not None
+                or any("objectID" in node.attrib for node in change.iter())):
+            raise ValueError("Bridge can only submit a new body outline.")
+        page_id = change.attrib["ID"]
         stamp = datetime.fromisoformat(last_modified)
         if stamp.tzinfo is None:
             raise ValueError("Expected a UTC modification timestamp")
         days = (stamp - datetime(1899, 12, 30, tzinfo=UTC)).total_seconds() / 86400
         if days <= 0:
             raise ValueError("A positive expected modification date is required")
-        self._call("UpdatePageContent", (BSTR, DATE, I4, BOOL), delta, days, SCHEMA, 0)
+        def compare():
+            if not same_body(page_root(expected_xml, page_id),
+                             page_root(self.page(page_id, binary=True), page_id), creating=True):
+                raise PageConflict("Conflict: new page body changed immediately before the native update.")
+
+        self._call("UpdatePageContent", (BSTR, DATE, I4, BOOL), delta, days, SCHEMA, 0,
+                   before_invoke=compare if expected_xml is not None else None)
