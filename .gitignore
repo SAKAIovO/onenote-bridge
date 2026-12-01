@@ -6,7 +6,10 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .coverage
+.coverage.*
 htmlcov/
+test-results/
+tests/private/
 dist/
 build/
 
@@ -25,6 +28,7 @@ build/
 *.one
 *.onetoc2
 *.onepkg
+*.onetmp
 *.xml
 !tests/fixtures/synthetic/**/*.xml
 *.pem

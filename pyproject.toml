@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.27,<2"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -13,6 +13,9 @@ dependencies = [
     "pywin32>=312; sys_platform == 'win32'",
 ]
 
+[project.scripts]
+onenote-bridge = "onenote_bridge.cli:main"
+
 [dependency-groups]
 dev = ["pip-audit", "pytest", "ruff"]
 
@@ -23,3 +26,9 @@ line-length = 100
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["integration: uses the locally installed OneNote desktop application"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/onenote_bridge"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/onenote_bridge/**/*.py", "/pyproject.toml", "/README.md"]

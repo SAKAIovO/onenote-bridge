@@ -1,0 +1,36 @@
+name: Windows CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python: ["3.11", "3.12"]
+    env:
+      ONENOTE_WRITE_ENABLED: "0"
+      ONENOTE_RUN_INTEGRATION: "0"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: "0.13.10"
+      - name: Install locked dependencies
+        run: uv sync --locked --no-install-project --python ${{ matrix.python }}
+      - name: Lint
+        run: .\.venv\Scripts\ruff.exe check .
+      - name: Build source distribution and wheel
+        run: .\.venv\Scripts\python.exe tools/build_candidate.py build/workspace-candidate
+      - name: Install and smoke-test the built wheel
+        shell: pwsh
+        run: |
+          uv pip install --no-deps (Get-ChildItem build/workspace-candidate/*.whl).FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\onenote-bridge.exe --help
+      - name: Unit, mock COM and interface regressions
+        run: .\.venv\Scripts\pytest.exe -q --strict-markers -m "not integration"
