@@ -29,6 +29,19 @@ def test_parser_and_paginated_read(bridge, app):
     assert first["truncated"] and tail["next_offset"] is None
 
 
+def test_each_read_releases_its_onenote_connection(bridge, app, monkeypatch):
+    failed, retry = Mock(wraps=app), Mock(wraps=app)
+    failed.page.side_effect = OneNoteError("GetPageContent", 0x80042005)
+    monkeypatch.setattr(bridge.dispatcher, "factory", Mock(side_effect=[failed, retry]))
+
+    with pytest.raises(OneNoteError):
+        bridge.read("P", "markdown", 0, 5000)
+    failed.close.assert_called_once_with()
+
+    assert bridge.read("P", "markdown", 0, 5000)["page_id"] == "P"
+    retry.close.assert_called_once_with()
+
+
 @pytest.mark.parametrize("fts", [True, False], ids=["fts", "substring"])
 def test_index_search_incremental_and_atomic_refresh(bridge, app, fts, monkeypatch):
     store = Database(bridge.store.path, enable_fts=fts)

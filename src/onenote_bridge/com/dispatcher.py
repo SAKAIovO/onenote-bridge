@@ -1,6 +1,7 @@
 """Serialize requests in a dedicated COM apartment."""
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextlib import closing
 from queue import Empty, Queue
 from threading import Lock, Thread
 from typing import TypeVar
@@ -41,7 +42,6 @@ class Dispatcher:
 
     def _run(self) -> None:
         pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
-        app = None
         try:
             while True:
                 pythoncom.PumpWaitingMessages()
@@ -56,21 +56,19 @@ class Dispatcher:
                     continue
                 try:
                     with self.mutex():
-                        if app is None:
-                            try:
-                                app = self.factory()
-                            except (OSError, pythoncom.com_error, RuntimeError) as exc:
-                                raise RuntimeError(
-                                    "Cannot connect to OneNote. Open Office desktop OneNote "
-                                    "in this Windows session and check COM registration."
-                                ) from exc
-                        result = operation(app)
+                        try:
+                            app = self.factory()
+                        except (OSError, pythoncom.com_error, RuntimeError) as exc:
+                            raise RuntimeError(
+                                "Cannot connect to OneNote. Open Office desktop OneNote "
+                                "in this Windows session and check COM registration."
+                            ) from exc
+                        with closing(app):
+                            result = operation(app)
                     future.set_result(result)
                 except Exception as exc:  # noqa: BLE001 - forward the operation error to its caller
                     future.set_exception(exc.with_traceback(None))
         finally:
-            if app is not None:
-                app.close()
             pythoncom.CoUninitialize()
 
     def close(self) -> None:
