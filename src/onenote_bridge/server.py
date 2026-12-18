@@ -1,5 +1,7 @@
 """MCP stdio interface. Logging belongs on stderr."""
 from contextlib import ExitStack, contextmanager
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as package_version
 from threading import Lock
 from typing import Annotated, Literal
 
@@ -21,10 +23,17 @@ Offset = Annotated[int, Field(ge=0)]
 Chars = Annotated[int, Field(ge=1, le=50000)]
 
 
+def _server_version() -> str:
+    try:
+        return package_version("onenote-bridge")
+    except PackageNotFoundError:
+        return "0.1.1"
+
+
 @contextmanager
-def write_errors():
-    # The SDK hides arbitrary Python exceptions. Expose the service's diagnostic
-    # without sending the request body or logging a traceback at the tool boundary.
+def tool_errors():
+    # The SDK hides arbitrary Python exceptions. Expose the service's sanitized
+    # diagnostic without leaking request content or tracebacks at the tool boundary.
     try:
         yield
     except (ValueError, OSError, RuntimeError) as exc:
@@ -52,66 +61,77 @@ def serve():
 
 
 def _make_server(get_core, operation_status) -> MCPServer:
-    server = MCPServer("OneNote Bridge", version="0.1.0", instructions=INSTRUCTIONS)
+    server = MCPServer("OneNote Bridge", version=_server_version(), instructions=INSTRUCTIONS)
 
     @server.tool(annotations=READ)
     def health_check() -> dict:
         """Check live OneNote connectivity, installed components and write mode."""
-        return get_core().health()
+        with tool_errors():
+            return get_core().health()
 
     @server.tool(annotations=READ)
     def list_notebooks(offset: Offset = 0, limit: Limit = 50) -> dict:
         """List live notebooks and IDs."""
-        return window(get_core().tree(2).notebooks, offset, limit)
+        with tool_errors():
+            return window(get_core().tree(2).notebooks, offset, limit)
 
     @server.tool(annotations=READ)
     def list_sections(notebook_id: Id, offset: Offset = 0, limit: Limit = 50) -> dict:
         """List sections and nested section groups with their parent IDs."""
-        items = [s for s in get_core().tree(3).sections if s["notebook_id"] == notebook_id]
-        return window(items, offset, limit)
+        with tool_errors():
+            items = [s for s in get_core().tree(3).sections if s["notebook_id"] == notebook_id]
+            return window(items, offset, limit)
 
     @server.tool(annotations=READ)
     def list_pages(section_id: Id, offset: Offset = 0, limit: Limit = 50) -> dict:
         """List live pages in a section."""
-        items = [p for p in get_core().tree(4).pages if p["section_id"] == section_id]
-        return window(items, offset, limit)
+        with tool_errors():
+            items = [p for p in get_core().tree(4).pages if p["section_id"] == section_id]
+            return window(items, offset, limit)
 
     @server.tool(annotations=READ)
     def read_page(page_id: Id, format: Literal["markdown", "structured"] = "markdown",
                   max_chars: Chars = 10000, offset: Offset = 0) -> dict:
         """Read a live page. In structured mode concatenate content chunks and parse JSON."""
-        return get_core().read(page_id, format, offset, max_chars)
+        with tool_errors():
+            return get_core().read(page_id, format, offset, max_chars)
 
     @server.tool(annotations=READ)
     def get_page_link(page_id: Id, web: bool = False) -> dict:
         """Return a link supplied by OneNote. Web links require a compatible notebook."""
-        return {"page_id": page_id, "page_link": get_core().link(page_id, web)}
+        with tool_errors():
+            return {"page_id": page_id, "page_link": get_core().link(page_id, web)}
 
     @server.tool(annotations=READ)
     def search_pages(query: Query, limit: Limit = 20, section_id: Id | None = None,
                      notebook_id: Id | None = None) -> dict:
         """Search the local index by words, Han bigrams and literal substring."""
-        return get_core().search(query, limit, section_id, notebook_id)
+        with tool_errors():
+            return get_core().search(query, limit, section_id, notebook_id)
 
     @server.tool(annotations=WRITE)
     def refresh_index(rebuild: bool = False) -> dict:
         """Scan OneNote into the local index. Rebuild rereads every page."""
-        return get_core().refresh_index(rebuild)
+        with tool_errors():
+            return get_core().refresh_index(rebuild)
 
     @server.tool(annotations=READ)
     def get_operation_status(operation_id: Id) -> dict:
         """Read durable operation status by preview ID, including when writing is disabled."""
-        return operation_status(operation_id)
+        with tool_errors():
+            return operation_status(operation_id)
 
     @server.tool(annotations=READ)
     def index_status() -> dict:
         """Return local index status, last scan and page count."""
-        return get_core().index_status()
+        with tool_errors():
+            return get_core().index_status()
 
     @server.tool(annotations=READ)
     def find_related_pages(page_id: Id, limit: Limit = 10) -> dict:
         """Find lexically related indexed pages using the source page's keywords."""
-        return get_core().related(page_id, limit)
+        with tool_errors():
+            return get_core().related(page_id, limit)
 
     @server.tool(annotations=WRITE)
     def create_page(section_id: Id, body: str, title: str | None = None, notebook_id: Id | None = None,
@@ -120,7 +140,7 @@ def _make_server(get_core, operation_status) -> MCPServer:
         """Preview then confirm a new plain-text page. Title is a suggestion for manual naming in OneNote.
         Check page_created and content_status on confirmation. A partial_success may require body review.
         """
-        with write_errors():
+        with tool_errors():
             return get_core().writes.create_page(section_id, title, body, notebook_id=notebook_id,
                                                  dry_run=dry_run, confirm=confirm, preview_id=preview_id)
 
@@ -128,7 +148,7 @@ def _make_server(get_core, operation_status) -> MCPServer:
     def append_page(page_id: Id, body: str, dry_run: StrictBool = True, confirm: StrictBool = False,
                     preview_id: str | None = None) -> dict:
         """Preview adding a new text outline. Submit the approved preview once to append it."""
-        with write_errors():
+        with tool_errors():
             return get_core().writes.append_page(page_id, body, dry_run=dry_run, confirm=confirm,
                                                  preview_id=preview_id)
 

@@ -6,6 +6,7 @@ from xml.etree.ElementTree import ParseError
 
 import pytest
 from mcp import Client, StdioServerParameters
+from mcp.server.mcpserver.exceptions import ToolError
 
 from onenote_bridge import cli
 from onenote_bridge.com.client import OneNoteError
@@ -157,6 +158,40 @@ def test_create_receipt_shared_by_mcp_and_cli(bridge, enabled, app, monkeypatch,
     assert cli_result["suggested_title"] is None and cli_result["title_applied"] is False
     assert cli_result["content_status"] == ("not_written" if reject_body else "written")
     assert "manually" in cli_result["action_required"] and app.creates == 1
+
+
+def test_mcp_read_errors_are_sanitized_and_match_absent_policy(bridge, app, monkeypatch):
+    server = make_server(bridge)
+    with pytest.raises(ToolError) as absent:
+        asyncio.run(server.call_tool("read_page", {"page_id": "ABSENT"}))
+    assert type(absent.value) is ToolError and "0x80042005" in str(absent.value)
+
+    original_hierarchy = app.hierarchy
+    monkeypatch.setattr(
+        app, "hierarchy",
+        lambda start="", scope=4: original_hierarchy(start, scope).replace(
+            'ID="S"', 'ID="S" encrypted="true"'),
+    )
+    with pytest.raises(ToolError) as excluded:
+        asyncio.run(server.call_tool("read_page", {"page_id": "P"}))
+    assert type(excluded.value) is ToolError and str(excluded.value) == str(absent.value)
+
+    monkeypatch.setattr(app, "hierarchy", original_hierarchy)
+    with pytest.raises(ToolError) as unindexed:
+        asyncio.run(server.call_tool("find_related_pages", {"page_id": "P"}))
+    assert type(unindexed.value) is ToolError and "refresh_index" in str(unindexed.value)
+
+    def unavailable():
+        raise OSError("unavailable")
+    offline = Dispatcher(factory=unavailable)
+    try:
+        offline_server = make_server(Bridge(bridge.store, offline))
+        with pytest.raises(ToolError) as offline_error:
+            asyncio.run(offline_server.call_tool("list_notebooks", {}))
+        assert type(offline_error.value) is ToolError
+        assert "Cannot connect to OneNote" in str(offline_error.value)
+    finally:
+        offline.close()
 
 
 def test_stdio_client_receives_read_results_and_actionable_write_denial(tmp_path):
