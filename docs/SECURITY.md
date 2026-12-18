@@ -93,3 +93,7 @@ $snapshot = '<完整备份 XML 路径>'
 ## SQLite 运行库
 
 CLI 和 MCP 共用 WAL 数据库。部署时可用 `python -c "import sqlite3; print(sqlite3.sqlite_version)"` 检查实际运行库。SQLite 已修复并发写入与检查点之间可能造成数据库损坏的 WAL-reset 问题。共享数据库部署请使用 SQLite 3.51.3 及更高版本，或包含该修复的回移版本（例如 3.44.6、3.50.7）。[SQLite 官方说明](https://sqlite.org/wal.html#the_wal_reset_bug)
+
+## 报告安全问题
+
+如发现访问控制绕过、本地权限缺陷、意外写入或数据泄露风险，请优先通过 GitHub Security Advisories 私密反馈，或在公开 Issue 中仅提供最小合成复现信息。切勿在公开反馈中附上真实笔记正文、XML 快照、本机 SID 或个人路径。

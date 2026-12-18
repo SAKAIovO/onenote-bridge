@@ -1,6 +1,6 @@
 # 参与开发
 
-v0.1 使用 `feat/v0.1-implementation`，新功能按维护者的分支安排开发。依赖变更同步维护 `pyproject.toml` 和 `uv.lock`。按功能使用 Conventional Commits，明确暂存路径，提交前检查 `git diff --check`、`git diff --cached` 和工作树。合并目标为 `main`。推送、选择许可证及变更仓库可见性由维护者决定。
+新功能与修复请基于 `main` 创建独立功能分支，完成后提交 Pull Request 合入 `main`。依赖变更同步维护 `pyproject.toml` 和 `uv.lock`。按功能使用 Conventional Commits，明确暂存路径，提交前检查 `git diff --check`、`git diff --cached` 和工作树。本项目遵循 [MIT License](LICENSE)。
 
 ## Agent 接口边界
 
@@ -49,4 +49,4 @@ $env:ONENOTE_RUN_INTEGRATION = '1'
 
 从已验证工作区运行 `python tools/build_candidate.py <尚不存在的输出目录>`。此命令分别构建 wheel 和 sdist，逐文件对照工作区，再从 sdist 独立重建并对照 wheel。成功后在该目录写入 `candidate.json`，包含版本、候选标志和两个归档的 SHA-256。交付时只使用该清单对应的文件。每次选择新目录，构建器会拒绝已有目录及仓库 `dist/`。工作区存在未提交修改时，清单只对应这次候选。正式版本的提交、标签和发布由维护者决定。
 
-交付前检查 wheel 和 sdist 清单、Git 暂存区与忽略规则。保留可核查的测试计数、提交 ID 和未验证项。不得提交个人 SQLite、XML、备份、笔记本、日志或凭据。许可证和公开发布条件见[公开前准备](docs/OPEN_SOURCE_READINESS.md)。
+交付前检查 wheel 和 sdist 清单、Git 暂存区与忽略规则。保留可核查的测试计数、提交 ID 和未验证项。不得提交个人 SQLite、XML、备份、笔记本、日志或凭据。许可与依赖信息见 [LICENSE](LICENSE) 和 [第三方依赖](docs/THIRD_PARTY_DEPENDENCIES.md)。

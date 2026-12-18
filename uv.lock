@@ -694,10 +694,11 @@ wheels = [
 
 [[package]]
 name = "onenote-bridge"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },
+    { name = "pydantic" },
     { name = "pywin32", marker = "sys_platform == 'win32'" },
 ]
 
@@ -711,6 +712,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "mcp", specifier = ">=2.3,<3" },
+    { name = "pydantic", specifier = ">=2,<3" },
     { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=312" },
 ]
 

@@ -4,14 +4,34 @@ build-backend = "hatchling.build"
 
 [project]
 name = "onenote-bridge"
-version = "0.1.0"
+version = "0.1.1"
 description = "Local-first MCP bridge for Microsoft OneNote Desktop via COM automation."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Xun WANG" }]
 requires-python = ">=3.11"
+keywords = ["onenote", "mcp", "model-context-protocol", "windows", "com", "local-first"]
+classifiers = [
+    "Environment :: Win32 (MS Windows)",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business",
+    "Topic :: Utilities",
+]
 dependencies = [
     "mcp>=2.3,<3",
+    "pydantic>=2,<3",
     "pywin32>=312; sys_platform == 'win32'",
 ]
+
+[project.urls]
+Homepage = "https://github.com/SAKAIovO/onenote-bridge"
+Repository = "https://github.com/SAKAIovO/onenote-bridge"
+Issues = "https://github.com/SAKAIovO/onenote-bridge/issues"
+Changelog = "https://github.com/SAKAIovO/onenote-bridge/blob/main/CHANGELOG.md"
 
 [project.scripts]
 onenote-bridge = "onenote_bridge.cli:main"
@@ -31,4 +51,4 @@ markers = ["integration: uses the locally installed OneNote desktop application"
 packages = ["src/onenote_bridge"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src/onenote_bridge/**/*.py", "/pyproject.toml", "/README.md"]
+include = ["/src/onenote_bridge/**/*.py", "/LICENSE", "/pyproject.toml", "/README.md"]

@@ -18,7 +18,7 @@ def build(kind, source, output):
                     "--out-dir", str(output), str(source)], cwd=ROOT, check=True)
 
 
-def wheel_contents(path, expected):
+def wheel_contents(path, expected, license_bytes):
     with zipfile.ZipFile(path) as archive:
         files = {i.filename: archive.read(i) for i in archive.infolist() if not i.is_dir()}
         if len(files) != len([i for i in archive.infolist() if not i.is_dir()]):
@@ -27,8 +27,12 @@ def wheel_contents(path, expected):
     if payload != expected:
         raise ValueError("Workspace and wheel package contents differ")
     dist_info = path.name.removesuffix("-py3-none-any.whl") + ".dist-info/"
-    if set(files) - set(payload) != {dist_info + k for k in ("METADATA", "RECORD", "WHEEL", "entry_points.txt")}:
+    expected_meta = {dist_info + k for k in ("METADATA", "RECORD", "WHEEL", "entry_points.txt",
+                                             "licenses/LICENSE")}
+    if set(files) - set(payload) != expected_meta:
         raise ValueError("Unexpected wheel metadata or extra payload")
+    if files[dist_info + "licenses/LICENSE"] != license_bytes:
+        raise ValueError("Wheel LICENSE differs from workspace")
     return files
 
 
@@ -39,18 +43,20 @@ def candidate(output):
     output.mkdir(parents=True, exist_ok=False)
     expected = {p.relative_to(ROOT / "src").as_posix(): p.read_bytes()
                 for p in (ROOT / "src/onenote_bridge").rglob("*.py")}
+    license_bytes = (ROOT / "LICENSE").read_bytes()
     build("wheel", ROOT, output)
     build("sdist", ROOT, output)
     wheel, = output.glob("*.whl")
     sdist, = output.glob("*.tar.gz")
-    direct = wheel_contents(wheel, expected)
+    direct = wheel_contents(wheel, expected, license_bytes)
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     version = project["version"]
     prefix = "onenote_bridge-" + version
     if sdist.name != prefix + ".tar.gz" or wheel.name != prefix + "-py3-none-any.whl":
         raise ValueError("Unexpected project name or candidate version")
     source_files = {"src/" + k: v for k, v in expected.items()}
-    source_files.update({name: (ROOT / name).read_bytes() for name in (".gitignore", "README.md", "pyproject.toml")})
+    source_files.update({name: (ROOT / name).read_bytes()
+                         for name in (".gitignore", "LICENSE", "README.md", "pyproject.toml")})
     with tarfile.open(sdist) as archive:
         entries = [m for m in archive if not m.isdir()]
         names = {m.name for m in entries}
@@ -62,7 +68,7 @@ def candidate(output):
                 raise ValueError("Source distribution differs from workspace: " + name)
     with tempfile.TemporaryDirectory(prefix="onenote-rebuild-") as tmp:
         build("wheel", sdist, Path(tmp))
-        rebuilt = wheel_contents(Path(tmp) / wheel.name, expected)
+        rebuilt = wheel_contents(Path(tmp) / wheel.name, expected, license_bytes)
         if rebuilt != direct:
             raise ValueError("Independently built wheel contents differ")
     manifest = {"kind": "workspace_candidate", "version": version, "package_files": len(expected),
